@@ -115,3 +115,50 @@ pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
         ..base
     }
 }
+
+/// Reaction counters under a message; outlined when the user has reacted.
+pub fn pill(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let background = if active {
+            ACCENT.scale_alpha(0.28)
+        } else if hovered {
+            HOVER
+        } else {
+            INPUT
+        };
+        button::Style {
+            background: Some(Background::Color(background)),
+            text_color: TEXT,
+            border: Border { radius: 8.0.into(), width: 1.0, color: if active { ACCENT } else { Color::TRANSPARENT } },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// Square cells in the emoji and GIF pickers, and composer icons.
+pub fn cell(_: &Theme, status: button::Status) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: hovered.then_some(Background::Color(SELECTED)),
+        text_color: if hovered { TEXT } else { MUTED },
+        border: Border { radius: 6.0.into(), ..Border::default() },
+        ..button::Style::default()
+    }
+}
+
+/// Tabs along the top of the emoji picker.
+pub fn tab(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = cell(theme, status);
+        if selected {
+            style.background = Some(Background::Color(SELECTED));
+        }
+        style
+    }
+}
+
+/// Media that is still loading, or that could not be shown.
+pub fn placeholder(_: &Theme) -> container::Style {
+    panel(CODE_BG, 6.0)
+}

@@ -68,7 +68,7 @@ fn identify_payload(token: &str) -> Value {
                 "os": "Linux",
                 "browser": "Fluxer Native",
                 "device": "",
-                "locale": crate::system_locale(),
+                "locale": crate::api_locale(),
                 "user_agent": format!("FluxerNative/{} (Linux)", env!("CARGO_PKG_VERSION")),
                 "browser_version": env!("CARGO_PKG_VERSION"),
                 "os_version": "",

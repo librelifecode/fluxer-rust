@@ -10,12 +10,29 @@ use fluxer_markdown_parser::ast::{AlertType, EmojiKind, ListItem, MentionKind, T
 use fluxer_markdown_parser::{EmojiContext, MarkdownParser, Node, ParserFlags};
 use iced::font::{Style as FontStyle, Weight};
 use iced::widget::text::Span;
-use iced::widget::{Column, column, container, rich_text, row, span, text};
+use iced::widget::{Column, Row, column, container, image, rich_text, row, span, text};
 use iced::{Element, Font, Length, Padding};
 
 pub struct Context<'s> {
     pub store: &'s Store,
     pub guild_id: Option<&'s str>,
+    /// The current frame of a custom emoji (`id`, `animated`), once loaded.
+    pub emoji: &'s dyn Fn(&str, bool) -> Option<image::Handle>,
+}
+
+/// Custom emoji travel through the span list as links with this prefix;
+/// paragraphs that hold one are laid out as a wrapping row with images.
+const EMOJI_LINK: &str = "\u{1}emoji:";
+const EMOJI_SIZE: f32 = 22.0;
+
+fn emoji_link(id: &str, animated: bool, name: &str) -> String {
+    format!("{EMOJI_LINK}{id}:{}:{name}", u8::from(animated))
+}
+
+fn parse_emoji_link(link: &str) -> Option<(&str, bool, &str)> {
+    let rest = link.strip_prefix(EMOJI_LINK)?;
+    let mut parts = rest.splitn(3, ':');
+    Some((parts.next()?, parts.next()? == "1", parts.next().unwrap_or_default()))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -150,11 +167,14 @@ fn inline(node: &Node, style: Style, ctx: &Context, out: &mut Spans) {
             out.push(make_span(format_timestamp(*timestamp, *ts), style, None).background(theme::CODE_BG));
         }
         Node::Emoji { kind } => {
-            let label = match kind {
-                EmojiKind::Standard { raw, .. } => raw.clone(),
-                EmojiKind::Custom { name, .. } => format!(":{name}:"),
-            };
-            out.push(make_span(label, style, None));
+            match kind {
+                EmojiKind::Standard { raw, .. } => out.push(make_span(raw.clone(), style, None)),
+                EmojiKind::Custom { name, id, animated } => {
+                    let mut piece = make_span(format!(":{name}:"), style, None);
+                    piece.link = Some(emoji_link(id, *animated, name));
+                    out.push(piece);
+                }
+            }
         }
         // Blocks nested inside inline content: flatten to text.
         other => {
@@ -188,7 +208,7 @@ fn is_block(node: &Node) -> bool {
     ) || matches!(node, Node::Spoiler { is_block: Some(true), .. })
 }
 
-fn paragraph(spans: Spans) -> Option<Element<'static, Message>> {
+fn paragraph(spans: Spans, ctx: &Context) -> Option<Element<'static, Message>> {
     // Trim the newlines that separate paragraphs from blocks.
     let mut spans = spans;
     while let Some(first) = spans.first() {
@@ -208,7 +228,60 @@ fn paragraph(spans: Spans) -> Option<Element<'static, Message>> {
     if spans.is_empty() {
         return None;
     }
+    if spans.iter().any(|s| s.link.as_deref().is_some_and(|l| l.starts_with(EMOJI_LINK))) {
+        return Some(flow(spans, ctx));
+    }
     Some(rich_text(spans).on_link_click(Message::OpenUrl).size(15).width(Length::Fill).into())
+}
+
+/// Lays out a paragraph that holds custom emoji: one wrapping row per line,
+/// words as separate text runs and emoji as images.
+fn flow(spans: Spans, ctx: &Context) -> Element<'static, Message> {
+    let mut lines: Vec<Vec<Element<'static, Message>>> = vec![Vec::new()];
+    for piece in spans {
+        if let Some((id, animated, name)) = piece.link.as_deref().and_then(parse_emoji_link) {
+            let size = piece.size.map(|s| f32::from(s) * 1.1).unwrap_or(EMOJI_SIZE);
+            let element: Element<'static, Message> = match (ctx.emoji)(id, animated) {
+                Some(handle) => image(handle).width(size).height(size).into(),
+                None => text(format!(":{name}:")).size(15).color(theme::MUTED).into(),
+            };
+            lines.last_mut().expect("a line").push(element);
+            continue;
+        }
+        let content = piece.text.to_string();
+        for (index, line) in content.split('\n').enumerate() {
+            if index > 0 {
+                lines.push(Vec::new());
+            }
+            let mut start = 0;
+            // Words keep their trailing spaces so runs sit apart.
+            for (at, c) in line.char_indices() {
+                if c == ' ' {
+                    let word = &line[start..at + 1];
+                    let mut run = piece.clone();
+                    run.text = word.to_owned().into();
+                    lines.last_mut().expect("a line").push(rich_text([run]).on_link_click(Message::OpenUrl).size(15).into());
+                    start = at + 1;
+                }
+            }
+            if start < line.len() {
+                let mut run = piece.clone();
+                run.text = line[start..].to_owned().into();
+                lines.last_mut().expect("a line").push(rich_text([run]).on_link_click(Message::OpenUrl).size(15).into());
+            }
+        }
+    }
+    let rows: Vec<Element<'static, Message>> = lines
+        .into_iter()
+        .map(|line| {
+            if line.is_empty() {
+                text(" ").size(15).into()
+            } else {
+                Row::with_children(line).align_y(iced::Alignment::Center).wrap().into()
+            }
+        })
+        .collect();
+    Column::with_children(rows).width(Length::Fill).into()
 }
 
 fn blocks(nodes: &[Node], style: Style, ctx: &Context) -> Vec<Element<'static, Message>> {
@@ -219,12 +292,12 @@ fn blocks(nodes: &[Node], style: Style, ctx: &Context) -> Vec<Element<'static, M
             inline(node, style, ctx, &mut pending);
             continue;
         }
-        if let Some(p) = paragraph(std::mem::take(&mut pending)) {
+        if let Some(p) = paragraph(std::mem::take(&mut pending), ctx) {
             elements.push(p);
         }
         elements.push(block(node, style, ctx));
     }
-    if let Some(p) = paragraph(pending) {
+    if let Some(p) = paragraph(pending, ctx) {
         elements.push(p);
     }
     elements
@@ -296,11 +369,14 @@ fn block(node: &Node, style: Style, ctx: &Context) -> Element<'static, Message> 
             container(table).style(|_| theme::panel(theme::CODE_BG, 4.0)).padding(4).into()
         }
         Node::Spoiler { children, .. } => stack(blocks(children, Style { spoiler: true, ..style }, ctx)).into(),
-        other => paragraph({
-            let mut spans = Vec::new();
-            inline(other, style, ctx, &mut spans);
-            spans
-        })
+        other => paragraph(
+            {
+                let mut spans = Vec::new();
+                inline(other, style, ctx, &mut spans);
+                spans
+            },
+            ctx,
+        )
         .unwrap_or_else(|| text("").into()),
     }
 }
@@ -333,7 +409,9 @@ pub fn bold() -> Font {
 /// The rendered body of a message.
 pub fn render(content: &str, ctx: &Context) -> Element<'static, Message> {
     let nodes = parse(content);
-    stack(blocks(&nodes, Style::default(), ctx)).width(Length::Fill).into()
+    // Messages that are only emoji are shown large.
+    let style = if crate::emoji::only_emoji(content) { Style { size: Some(44.0), ..Style::default() } } else { Style::default() };
+    stack(blocks(&nodes, style, ctx)).width(Length::Fill).into()
 }
 
 #[cfg(test)]
@@ -345,6 +423,13 @@ mod tests {
         let nodes = parse("hello **world**\n```rs\nfn x() {}\n```");
         assert!(nodes.iter().any(|n| matches!(n, Node::CodeBlock { .. })));
         assert!(nodes.iter().any(|n| matches!(n, Node::Strong { .. })));
+    }
+
+    #[test]
+    fn emoji_links_round_trip() {
+        let link = emoji_link("42", true, "party_blob");
+        assert_eq!(parse_emoji_link(&link), Some(("42", true, "party_blob")));
+        assert_eq!(parse_emoji_link("https://example.com"), None);
     }
 
     #[test]

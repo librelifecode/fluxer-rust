@@ -69,6 +69,173 @@ impl Instance {
         let hash = hash.strip_prefix("a_").unwrap_or(hash);
         Some(format!("{media}/icons/{guild_id}/{hash}.png?size={size}"))
     }
+
+    pub fn emoji_url(&self, emoji_id: &str, animated: bool) -> Option<String> {
+        let media = self.media.as_deref()?.trim_end_matches('/');
+        let mut url = format!("{media}/emojis/{emoji_id}.webp");
+        if animated {
+            url.push_str("?animated=true");
+        }
+        Some(url)
+    }
+}
+
+/// Asks the media proxy for the animated rendition of an image URL.
+pub fn animated_proxy_url(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(mut parsed) => {
+            if !parsed.query_pairs().any(|(key, _)| key == "animated") {
+                parsed.query_pairs_mut().append_pair("animated", "true");
+            }
+            parsed.into()
+        }
+        Err(_) => url.to_owned(),
+    }
+}
+
+/// Percent-encodes a reaction emoji for the URL path (`name` or `name:id`).
+pub fn reaction_path(name: &str, id: Option<&str>) -> String {
+    let raw = match id {
+        Some(id) => format!("{name}:{id}"),
+        None => name.to_owned(),
+    };
+    let mut out = String::with_capacity(raw.len() * 3);
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// A file picked for upload.
+#[derive(Clone, Debug)]
+pub struct Upload {
+    pub path: std::path::PathBuf,
+    pub filename: String,
+    pub size: u64,
+    pub content_type: String,
+}
+
+impl Upload {
+    pub fn from_path(path: std::path::PathBuf) -> Result<Self> {
+        let metadata = std::fs::metadata(&path)?;
+        if !metadata.is_file() {
+            bail!("{} is not a file", path.display());
+        }
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "file".into());
+        let content_type = mime_guess::from_path(&path).first_or_octet_stream().essence_str().to_owned();
+        Ok(Self { path, filename, size: metadata.len(), content_type })
+    }
+
+    pub fn is_image(&self) -> bool {
+        self.content_type.starts_with("image/")
+    }
+}
+
+/// The largest file this client reads into memory to upload.
+pub const MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Deserialize)]
+struct UploadPlan {
+    upload_filename: String,
+    upload_mode: String,
+    #[serde(default)]
+    upload_url: Option<String>,
+    #[serde(default)]
+    upload_id: Option<String>,
+    #[serde(default)]
+    part_size: Option<Value>,
+    #[serde(default)]
+    parts: Vec<UploadPart>,
+}
+
+#[derive(Deserialize)]
+struct UploadPart {
+    part_number: Value,
+    upload_url: String,
+}
+
+fn number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+}
+
+/// Who a message replies to.
+#[derive(Clone, Debug)]
+pub struct Reply {
+    pub message_id: String,
+    pub channel_id: String,
+    pub guild_id: Option<String>,
+}
+
+/// One entry of the GIF provider's listings.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Gif {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub src: String,
+    #[serde(default)]
+    pub proxy_src: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub media: std::collections::HashMap<String, GifMedia>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct GifMedia {
+    #[serde(default)]
+    pub src: String,
+    #[serde(default)]
+    pub proxy_src: Option<String>,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+}
+
+impl Gif {
+    /// A small still-or-animated image rendition iced can decode, with size.
+    pub fn preview(&self) -> (String, u32, u32) {
+        for key in ["tinywebp", "tinygif", "mediumwebp", "mediumgif", "nanowebp", "nanogif", "webp", "gif"] {
+            if let Some(media) = self.media.get(key) {
+                let url = media.proxy_src.clone().filter(|u| !u.is_empty()).unwrap_or_else(|| media.src.clone());
+                if !url.is_empty() {
+                    return (url, media.width.max(1), media.height.max(1));
+                }
+            }
+        }
+        let url = if self.proxy_src.is_empty() { self.src.clone() } else { self.proxy_src.clone() };
+        (url, self.width.max(1), self.height.max(1))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct GifCategory {
+    pub name: String,
+    #[serde(default)]
+    pub src: String,
+    #[serde(default)]
+    pub proxy_src: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct GifFeatured {
+    #[serde(default)]
+    pub categories: Vec<GifCategory>,
 }
 
 /// Where API traffic for `api` is sent. The official web hosts only accept
@@ -298,13 +465,183 @@ impl Client {
         Ok(serde_json::from_value(read_json(response).await?)?)
     }
 
-    pub async fn send_message(&self, channel_id: &str, content: &str, nonce: &str) -> Result<Message> {
+    pub async fn send_message(
+        &self,
+        channel_id: &str,
+        content: &str,
+        nonce: &str,
+        reply: Option<&Reply>,
+        uploads: &[Upload],
+    ) -> Result<Message> {
+        let mut body = json!({"content": content, "nonce": nonce});
+        if let Some(reply) = reply {
+            let mut reference = json!({"message_id": reply.message_id, "channel_id": reply.channel_id});
+            if let Some(guild_id) = &reply.guild_id {
+                reference["guild_id"] = json!(guild_id);
+            }
+            body["message_reference"] = reference;
+        }
+        if !uploads.is_empty() {
+            body["attachments"] = Value::Array(self.upload_attachments(channel_id, uploads).await?);
+        }
         let response = self
             .request(reqwest::Method::POST, &format!("/channels/{channel_id}/messages"))
-            .json(&json!({"content": content, "nonce": nonce}))
+            .json(&body)
             .send()
             .await?;
         Ok(serde_json::from_value(read_json(response).await?)?)
+    }
+
+    /// Uploads files through presigned URLs and returns the `attachments`
+    /// entries for the message that carries them.
+    async fn upload_attachments(&self, channel_id: &str, uploads: &[Upload]) -> Result<Vec<Value>> {
+        let request: Vec<Value> = uploads
+            .iter()
+            .enumerate()
+            .map(|(index, upload)| {
+                json!({
+                    "id": index,
+                    "filename": upload.filename,
+                    "file_size": upload.size,
+                    "content_type": upload.content_type,
+                })
+            })
+            .collect();
+        let response = self
+            .request(reqwest::Method::POST, &format!("/channels/{channel_id}/attachments"))
+            .json(&json!({"attachments": request}))
+            .send()
+            .await?;
+        let body = read_json(response).await?;
+        let plans: Vec<UploadPlan> = serde_json::from_value(body.get("attachments").cloned().unwrap_or_default())?;
+        if plans.len() != uploads.len() {
+            bail!("the server planned {} uploads for {} files", plans.len(), uploads.len());
+        }
+        let mut attachments = Vec::with_capacity(uploads.len());
+        for (index, (upload, plan)) in uploads.iter().zip(plans).enumerate() {
+            if upload.size > MAX_UPLOAD_BYTES {
+                bail!("{} is too large to upload from this client", upload.filename);
+            }
+            let bytes = tokio::fs::read(&upload.path).await?;
+            let upload_filename = match plan.upload_mode.as_str() {
+                "singlepart" => {
+                    let url = plan.upload_url.ok_or_else(|| anyhow!("the upload URL is missing"))?;
+                    self.put_bytes(&url, &upload.content_type, bytes).await?;
+                    plan.upload_filename
+                }
+                "multipart" => self.upload_multipart(channel_id, upload, plan, bytes).await?,
+                other => bail!("unsupported upload mode {other}"),
+            };
+            attachments.push(json!({
+                "id": index,
+                "filename": upload.filename,
+                "upload_filename": upload_filename,
+                "file_size": upload.size,
+                "content_type": upload.content_type,
+            }));
+        }
+        Ok(attachments)
+    }
+
+    async fn upload_multipart(&self, channel_id: &str, upload: &Upload, plan: UploadPlan, bytes: Vec<u8>) -> Result<String> {
+        let upload_id = plan.upload_id.ok_or_else(|| anyhow!("the multipart upload id is missing"))?;
+        let part_size = plan.part_size.as_ref().and_then(number).filter(|n| *n > 0).ok_or_else(|| anyhow!("the part size is missing"))?
+            as usize;
+        let mut parts: Vec<(u64, String)> =
+            plan.parts.into_iter().filter_map(|p| Some((number(&p.part_number)?, p.upload_url))).collect();
+        parts.sort_by_key(|(n, _)| *n);
+        let mut result = Ok(());
+        for (part_number, url) in &parts {
+            let start = (*part_number as usize).saturating_sub(1) * part_size;
+            let end = (start + part_size).min(bytes.len());
+            if start >= end {
+                continue;
+            }
+            if let Err(error) = self.put_bytes(url, &upload.content_type, bytes[start..end].to_vec()).await {
+                result = Err(error);
+                break;
+            }
+        }
+        let item = json!({"uploads": [{"upload_filename": plan.upload_filename, "upload_id": upload_id}]});
+        if let Err(error) = result {
+            let _ = self
+                .request(reqwest::Method::POST, &format!("/channels/{channel_id}/attachments/abort"))
+                .json(&item)
+                .send()
+                .await;
+            return Err(error);
+        }
+        let response = self
+            .request(reqwest::Method::POST, &format!("/channels/{channel_id}/attachments/complete"))
+            .json(&item)
+            .timeout(UPLOAD_TIMEOUT)
+            .send()
+            .await?;
+        let body = read_json(response).await?;
+        body.pointer("/uploads/0/upload_filename")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow!("the server did not finish the upload"))
+    }
+
+    async fn put_bytes(&self, url: &str, content_type: &str, bytes: Vec<u8>) -> Result<()> {
+        let response = self
+            .http
+            .put(url)
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .timeout(UPLOAD_TIMEOUT)
+            .body(bytes)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            bail!("the upload failed (HTTP {})", response.status().as_u16());
+        }
+        Ok(())
+    }
+
+    pub async fn set_reaction(&self, channel_id: &str, message_id: &str, emoji: &str, add: bool) -> Result<()> {
+        let method = if add { reqwest::Method::PUT } else { reqwest::Method::DELETE };
+        let response = self
+            .request(method, &format!("/channels/{channel_id}/messages/{message_id}/reactions/{emoji}/@me"))
+            .send()
+            .await?;
+        read_json(response).await.map(|_| ())
+    }
+
+    pub async fn gifs_featured(&self) -> Result<GifFeatured> {
+        let response = self
+            .request(reqwest::Method::GET, "/gifs/featured")
+            .query(&[("locale", crate::api_locale())])
+            .send()
+            .await?;
+        Ok(serde_json::from_value(read_json(response).await?)?)
+    }
+
+    pub async fn gifs_search(&self, query: &str) -> Result<Vec<Gif>> {
+        let response = self
+            .request(reqwest::Method::GET, "/gifs/search")
+            .query(&[("q", query.to_owned()), ("locale", crate::api_locale())])
+            .send()
+            .await?;
+        Ok(serde_json::from_value(read_json(response).await?)?)
+    }
+
+    pub async fn gifs_trending(&self) -> Result<Vec<Gif>> {
+        let response = self
+            .request(reqwest::Method::GET, "/gifs/trending")
+            .query(&[("locale", crate::api_locale())])
+            .send()
+            .await?;
+        Ok(serde_json::from_value(read_json(response).await?)?)
+    }
+
+    pub async fn gif_register_share(&self, id: &str, query: &str) -> Result<()> {
+        let response = self
+            .request(reqwest::Method::POST, "/gifs/register-share")
+            .json(&json!({"id": id, "q": query, "locale": crate::api_locale()}))
+            .send()
+            .await?;
+        read_json(response).await.map(|_| ())
     }
 
     pub async fn edit_message(&self, channel_id: &str, message_id: &str, content: &str) -> Result<()> {
@@ -443,5 +780,27 @@ mod live {
         println!("{instance:?}");
         assert!(instance.api.starts_with("https://"));
         assert!(instance.gateway.starts_with("wss://"));
+    }
+
+    /// Read-only: lists GIFs with the saved session (if any), checks the
+    /// listings parse and that a picker preview decodes as an animation.
+    #[tokio::test]
+    #[ignore]
+    async fn live_gif_listings_parse_and_animate() {
+        let Some(saved) = crate::session::load() else {
+            println!("no saved session; skipped");
+            return;
+        };
+        let client = Client { http: http_client(), instance: saved.instance, token: saved.token };
+        let featured = client.gifs_featured().await.expect("featured");
+        println!("{} categories", featured.categories.len());
+        assert!(!featured.categories.is_empty());
+        let gifs = client.gifs_search("cat").await.expect("search");
+        println!("{} results", gifs.len());
+        let (url, w, h) = gifs.first().expect("a result").preview();
+        println!("preview {w}x{h} from {}", Url::parse(&url).map(|u| u.host_str().unwrap_or_default().to_owned()).unwrap_or_default());
+        let bytes = Client::fetch_bytes(client.http.clone(), url).await.expect("preview bytes");
+        let media = crate::media::decode(bytes, Some(160)).expect("decodes");
+        assert!(media.is_animated(), "picker previews should animate");
     }
 }

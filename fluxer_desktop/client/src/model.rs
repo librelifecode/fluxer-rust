@@ -133,6 +133,52 @@ pub struct Guild {
     pub roles: Vec<Role>,
     #[serde(default)]
     pub members: Vec<Member>,
+    #[serde(default)]
+    pub emojis: Vec<GuildEmoji>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct GuildEmoji {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub animated: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct ReactionEmoji {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub animated: Option<bool>,
+}
+
+impl ReactionEmoji {
+    /// Reactions are the same emoji when their ids match, or (for Unicode
+    /// emoji, which have no id) their names do.
+    pub fn same(&self, other: &ReactionEmoji) -> bool {
+        match (&self.id, &other.id) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.name == other.name,
+            _ => false,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Reaction {
+    pub emoji: ReactionEmoji,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub me: bool,
 }
 
 impl Guild {
@@ -170,8 +216,8 @@ pub struct Attachment {
 
 impl Attachment {
     pub fn is_image(&self) -> bool {
-        self.content_type.as_deref().is_some_and(|t| t.starts_with("image/") && t != "image/gif")
-            || ["png", "jpg", "jpeg", "webp"]
+        self.content_type.as_deref().is_some_and(|t| t.starts_with("image/") && t != "image/svg+xml")
+            || ["png", "jpg", "jpeg", "webp", "gif"]
                 .iter()
                 .any(|ext| self.filename.to_ascii_lowercase().ends_with(&format!(".{ext}")))
     }
@@ -197,9 +243,39 @@ pub struct Message {
     pub referenced_message: Option<Box<Message>>,
     #[serde(default)]
     pub nonce: Option<Value>,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
     /// Set locally while a sent message waits for the server.
     #[serde(skip)]
     pub pending: bool,
+}
+
+fn add_reaction(message: &mut Message, emoji: ReactionEmoji, mine: bool) {
+    match message.reactions.iter_mut().find(|r| r.emoji.same(&emoji)) {
+        Some(reaction) => {
+            if mine && reaction.me {
+                return;
+            }
+            reaction.count += 1;
+            reaction.me |= mine;
+        }
+        None => message.reactions.push(Reaction { emoji, count: 1, me: mine }),
+    }
+}
+
+fn remove_reaction(message: &mut Message, emoji: &ReactionEmoji, mine: bool) {
+    let Some(index) = message.reactions.iter().position(|r| r.emoji.same(emoji)) else { return };
+    let reaction = &mut message.reactions[index];
+    if mine && !reaction.me {
+        return;
+    }
+    reaction.count = reaction.count.saturating_sub(1);
+    if mine {
+        reaction.me = false;
+    }
+    if reaction.count == 0 {
+        message.reactions.remove(index);
+    }
 }
 
 /// Snowflake order: longer ids are newer; equal lengths compare as text.
@@ -434,6 +510,62 @@ impl Store {
                     }
                 }
             }
+            "TYPING_START" => {
+                // Typing members may be ones the client has not seen yet.
+                if let (Some(guild_id), Some(member)) =
+                    (data.get("guild_id").and_then(Value::as_str), data.get("member").and_then(parse::<Member>))
+                {
+                    if let Some(user) = &member.user {
+                        self.remember_user(user);
+                        if let Some(nick) = member.nick.filter(|n| !n.is_empty()) {
+                            self.nicknames.insert((guild_id.to_owned(), user.id.clone()), nick);
+                        }
+                    }
+                }
+            }
+            "GUILD_EMOJIS_UPDATE" => {
+                let guild_id = data.get("guild_id").and_then(Value::as_str)?;
+                let emojis = data.get("emojis").and_then(parse::<Vec<GuildEmoji>>)?;
+                if let Some(guild) = self.guilds.get_mut(guild_id) {
+                    guild.emojis = emojis;
+                }
+            }
+            "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" => {
+                let channel_id = data.get("channel_id").and_then(Value::as_str)?.to_owned();
+                let user_id = data.get("user_id").and_then(Value::as_str).unwrap_or_default();
+                let emoji = data.get("emoji").and_then(parse::<ReactionEmoji>)?;
+                let mine = self.me.as_ref().is_some_and(|me| me.id == user_id);
+                let message = self.find_message_mut(&channel_id, data)?;
+                if event == "MESSAGE_REACTION_ADD" {
+                    add_reaction(message, emoji, mine);
+                } else {
+                    remove_reaction(message, &emoji, mine);
+                }
+                return Some(channel_id);
+            }
+            "MESSAGE_REACTION_ADD_MANY" => {
+                let channel_id = data.get("channel_id").and_then(Value::as_str)?.to_owned();
+                let me = self.me.as_ref().map(|me| me.id.clone()).unwrap_or_default();
+                let entries = data.get("reactions").and_then(Value::as_array)?.clone();
+                let message = self.find_message_mut(&channel_id, data)?;
+                for entry in entries {
+                    let Some(emoji) = entry.get("emoji").and_then(parse::<ReactionEmoji>) else { continue };
+                    let mine = entry.get("user_id").and_then(Value::as_str) == Some(me.as_str());
+                    add_reaction(message, emoji, mine);
+                }
+                return Some(channel_id);
+            }
+            "MESSAGE_REACTION_REMOVE_ALL" => {
+                let channel_id = data.get("channel_id").and_then(Value::as_str)?.to_owned();
+                self.find_message_mut(&channel_id, data)?.reactions.clear();
+                return Some(channel_id);
+            }
+            "MESSAGE_REACTION_REMOVE_EMOJI" => {
+                let channel_id = data.get("channel_id").and_then(Value::as_str)?.to_owned();
+                let emoji = data.get("emoji").and_then(parse::<ReactionEmoji>)?;
+                self.find_message_mut(&channel_id, data)?.reactions.retain(|r| !r.emoji.same(&emoji));
+                return Some(channel_id);
+            }
             "USER_UPDATE" => {
                 if let Some(user) = parse::<User>(data) {
                     if self.me.as_ref().is_some_and(|me| me.id == user.id) {
@@ -445,6 +577,19 @@ impl Store {
             _ => {}
         }
         None
+    }
+
+    fn find_message_mut(&mut self, channel_id: &str, data: &Value) -> Option<&mut Message> {
+        let id = data.get("message_id").and_then(Value::as_str)?;
+        self.messages.get_mut(channel_id)?.messages.iter_mut().find(|m| m.id == id)
+    }
+
+    /// A custom emoji by name: the given guild's first, then any other.
+    pub fn custom_emoji(&self, guild_id: Option<&str>, name: &str) -> Option<&GuildEmoji> {
+        let in_guild = |id: &str| self.guilds.get(id).and_then(|g| g.emojis.iter().find(|e| e.name == name));
+        guild_id
+            .and_then(in_guild)
+            .or_else(|| self.guild_order.iter().find_map(|id| in_guild(id)))
     }
 
     /// Older history fetched over REST, newest first as the API returns it.
@@ -603,6 +748,25 @@ mod tests {
         assert_eq!(store.messages["21"].messages[0].content, "edited");
         store.apply_dispatch("MESSAGE_DELETE", &json!({"id": "100", "channel_id": "21"}));
         assert!(store.messages["21"].messages.is_empty());
+    }
+
+    #[test]
+    fn reactions_follow_the_gateway() {
+        let mut store = Store::default();
+        store.apply_ready(&ready());
+        store.apply_dispatch(
+            "MESSAGE_CREATE",
+            &json!({"id": "100", "channel_id": "21", "content": "hi", "author": {"id": "2", "username": "bob"}}),
+        );
+        let add = |user: &str| json!({"channel_id": "21", "message_id": "100", "user_id": user, "emoji": {"name": "👍"}});
+        store.apply_dispatch("MESSAGE_REACTION_ADD", &add("2"));
+        store.apply_dispatch("MESSAGE_REACTION_ADD", &add("1"));
+        store.apply_dispatch("MESSAGE_REACTION_ADD", &add("1"));
+        let reactions = &store.messages["21"].messages[0].reactions;
+        assert_eq!((reactions[0].count, reactions[0].me), (2, true));
+        store.apply_dispatch("MESSAGE_REACTION_REMOVE", &add("1"));
+        store.apply_dispatch("MESSAGE_REACTION_REMOVE", &add("2"));
+        assert!(store.messages["21"].messages[0].reactions.is_empty());
     }
 
     #[test]
