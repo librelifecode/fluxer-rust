@@ -1,19 +1,7 @@
 [workspace]
 members = [
-	"fluxer_admin",
-	"fluxer_app_proxy",
-	"fluxer_common",
-	"fluxer_media_proxy",
-	"fluxer_gifs",
-	"fluxer_svc",
-	"fluxer_messages",
-	"fluxer_push",
-	"fluxer_snowflakes",
-	"fluxer_server",
 	"tools/ci",
 	"tools/dev",
-	"fluxer_users",
-	"fluxer_unfurl",
 	"packages/markdown_parser/rust",
 	"fluxer_app/rust/libfluxcore",
 	"fluxer_app/rust/libfluxwebp",
@@ -45,20 +33,10 @@ members = [
 	"fluxer_desktop/client",
 ]
 default-members = [
-	"fluxer_admin",
-	"fluxer_app_proxy",
-	"fluxer_common",
-	"fluxer_media_proxy",
-	"fluxer_gifs",
-	"fluxer_svc",
-	"fluxer_messages",
-	"fluxer_push",
-	"fluxer_snowflakes",
 	"tools/ci",
 	"tools/dev",
-	"fluxer_users",
-	"fluxer_unfurl",
 	"packages/markdown_parser/rust",
+	"fluxer_desktop/client",
 ]
 exclude = [
 	"packages/markdown_parser/rust/fuzz",

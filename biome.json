@@ -130,14 +130,7 @@
 	"assist": {"actions": {"source": {"organizeImports": "on"}}},
 	"overrides": [
 		{
-			"includes": [
-				"packages/**",
-				"fluxer_desktop/**",
-				"fluxer_docs/**",
-				"fluxer_api/**",
-				"fluxer_app/**",
-				"!fluxer_app/pkgs/livekit-client/**"
-			],
+			"includes": ["packages/**", "fluxer_desktop/**", "fluxer_app/**", "!fluxer_app/pkgs/livekit-client/**"],
 			"linter": {"rules": {"style": {"noNestedTernary": "error"}}}
 		},
 		{
@@ -243,16 +236,7 @@
 			"!**/*.module.css.d.ts",
 			"!**/fluxer_app/src/features/ui/components/SVGMasks.tsx",
 			"!fluxer_static",
-			"!packages/fonts",
-			"!fluxer_admin/static/htmx.min.js",
-			"!fluxer_api/src/api/openapi/openapi.json",
-			"!fluxer_admin/openapi-admin.json",
-			"!fluxer_api/pkgs/email/src/email_i18n/weblate",
-			"!fluxer_api/src/api/content_i18n/weblate",
-			"!packages/errors/src/i18n/weblate",
-			"!fluxer_rexctl/internal/adminapi/configschema.json",
-			"!fluxer_rexctl/internal/settings/catalog.json",
-			"!fluxer_rexctl/internal/stack/profiles.json"
+			"!packages/fonts"
 		],
 		"ignoreUnknown": true
 	}

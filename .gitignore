@@ -1,7 +1,6 @@
 **/.env
 **/.env.*.local
 **/.env.local
-/config/env/local.env
 
 /.direnv/
 /.fluxer/
@@ -14,7 +13,6 @@
 **/__pycache__/
 **/coverage/
 **/dist/
-!/tools/dist/
 **/node_modules/
 **/target/
 **/test-results.json
@@ -27,10 +25,6 @@
 /fluxer_app/src/features/theme/styles/generated/
 /fluxer_app/src/features/ui/components/SVGMasks.tsx
 /fluxer_app/src/features/ui/constants/AvatarStatusGeometry.ts
-/fluxer_gateway/build/
-/fluxer_gateway/bouncer/build/
-/fluxer_gateway/bouncer_proto/build/
-/fluxer_gateway/priv/
 /fluxer_static/desktop/spellcheck/dictionaries/*/*
 !/fluxer_static/desktop/spellcheck/dictionaries/dictionary-et@2.0.0/LICENSE
 !/fluxer_static/desktop/spellcheck/dictionaries/dictionary-eu@4.0.0/LICENSE

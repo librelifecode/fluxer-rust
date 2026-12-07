@@ -4,16 +4,11 @@
 	"ignoreExportsUsedInFile": true,
 	"ignoreDependencies": ["@bufbuild/protoc-gen-es", "@tailwindcss/cli", "@types/events", "events", "tailwindcss"],
 	"ignoreFiles": [
-		"fluxer_admin/src/styles/app.css",
-		"fluxer_admin/static/htmx.min.js",
 		"fluxer_app/inline_scripts/*.js",
-		"fluxer_app_proxy/src/routes/instance_brand_preboot.js",
-		"fluxer_app_proxy/src/routes/saturation_preboot.js",
 		"fluxer_app/src/features/voice/utils/camera-effects/models/selfie_segmentation_256x256.d.onnx.ts",
 		"fluxer_app/src/media/images/*.d.svg.ts"
 	],
 	"ignoreIssues": {
-		"fluxer_api/src/api/infrastructure/activity/Contract.generated.ts": ["exports", "types"],
 		"fluxer_app/src/features/app/domain_migration/DomainMigrationAppStorage.ts": ["exports"],
 		"fluxer_app/src/features/voice/utils/CodecCapabilityDetector.ts": ["exports"],
 		"fluxer_app/src/index.tsx": ["unlisted"]
@@ -21,23 +16,6 @@
 	"workspaces": {
 		".": {
 			"ignoreDependencies": ["vite"]
-		},
-		"fluxer_api": {
-			"ignoreDependencies": [
-				"@messageformat/parser",
-				"@pdf-lib/fontkit",
-				"@vvo/tzdb",
-				"bidi-js",
-				"emoji-regex",
-				"harfbuzzjs",
-				"maxmind",
-				"nodemailer",
-				"pg",
-				"pino",
-				"undici",
-				"validator"
-			],
-			"ignoreExportsUsedInFile": false
 		},
 		"fluxer_app": {
 			"entry": [
@@ -67,13 +45,6 @@
 			"project": ["src/**/*.{ts,tsx,mjs,js}", "scripts/**/*.mjs", "native/**/*.{js,mjs,cjs,d.ts}"],
 			"ignoreBinaries": ["gdbus", "reg.exe", "update-desktop-database", "xdg-mime", "xdg-open"]
 		},
-		"fluxer_docs": {
-			"entry": ["scripts/*.ts", "src/**/*.astro"],
-			"project": ["src/**/*.{ts,astro,mdx}", "scripts/**/*.ts"]
-		},
-		"packages/openapi": {
-			"project": ["src/**/*.ts"]
-		},
 		"packages/schema": {
 			"project": ["src/**/*.ts", "!src/gen/**"]
 		},
@@ -81,9 +52,6 @@
 			"entry": ["src/**/*.bench.ts"]
 		},
 		"packages/constants": {
-			"ignoreExportsUsedInFile": false
-		},
-		"packages/config": {
 			"ignoreExportsUsedInFile": false
 		}
 	}

@@ -2,15 +2,11 @@
 
 packages:
   - packages/*
-  - fluxer_api
   - fluxer_app
-  - fluxer_api/pkgs/*
   - fluxer_app/pkgs/*
   - '!fluxer_app/pkgs/libfluxcore'
   - '!fluxer_app/pkgs/libfluxwebp'
   - fluxer_desktop
-  - fluxer_admin
-  - fluxer_docs
 
 allowBuilds:
   '@bufbuild/buf': true
@@ -198,7 +194,6 @@ overrides:
   zod@^4: 'catalog:'
 
 patchedDependencies:
-  '@astrojs/starlight@0.42.7': patches/@astrojs__starlight@0.42.7.patch
   '@electron/universal@3.0.4': patches/@electron__universal@3.0.4.patch
   '@phosphor-icons/react@2.1.10': patches/@phosphor-icons__react@2.1.10.patch
   emscripten-wasm-loader@3.0.3: patches/emscripten-wasm-loader@3.0.3.patch
