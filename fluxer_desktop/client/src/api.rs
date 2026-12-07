@@ -41,7 +41,7 @@ pub struct Instance {
 
 impl Instance {
     pub fn route(&self, path: &str) -> String {
-        format!("{}/v{API_VERSION}{path}", self.api.trim_end_matches('/'))
+        format!("{}/v{API_VERSION}{path}", transport_for(&self.api).trim_end_matches('/'))
     }
 
     pub fn gateway_url(&self) -> String {
@@ -69,6 +69,18 @@ impl Instance {
         let hash = hash.strip_prefix("a_").unwrap_or(hash);
         Some(format!("{media}/icons/{guild_id}/{hash}.png?size={size}"))
     }
+}
+
+/// Where API traffic for `api` is sent. The official web hosts only accept
+/// non-GET requests carrying their own browser `Origin`, so desktop clients
+/// use the official transport host instead (as the Electron shell does).
+fn transport_for(api: &str) -> &str {
+    let api = api.trim_end_matches('/');
+    OFFICIAL_API_TRANSPORTS
+        .iter()
+        .find(|(official, _)| *official == api)
+        .map(|(_, transport)| *transport)
+        .unwrap_or(api)
 }
 
 pub fn http_client() -> reqwest::Client {
@@ -125,11 +137,7 @@ fn instance_from_document(input: &str, document: &Value) -> Result<Instance> {
     let api_client = text("api_client")
         .or_else(|| text("api"))
         .ok_or_else(|| anyhow!("The instance did not advertise an API endpoint"))?;
-    let api = text("api_transport")
-        .filter(|transport| {
-            OFFICIAL_API_TRANSPORTS.iter().any(|(official, t)| *official == api_client && t == transport)
-        })
-        .unwrap_or(api_client);
+    let api = transport_for(&api_client).to_owned();
     let gateway = text("gateway").ok_or_else(|| anyhow!("The instance did not advertise a gateway"))?;
     Ok(Instance { input: input.to_owned(), api, gateway, media: text("media") })
 }
@@ -346,7 +354,6 @@ mod tests {
             "web.fluxer.app",
             &json!({"endpoints": {
                 "api_client": "https://web.fluxer.app/api",
-                "api_transport": "https://fluxer.com/api",
                 "gateway": "wss://gateway.fluxer.app",
                 "media": "https://media.fluxer.app/"
             }}),
@@ -358,6 +365,17 @@ mod tests {
             instance.avatar_url("5", "a_abc", 64).unwrap(),
             "https://media.fluxer.app/avatars/5/abc.png?size=64"
         );
+    }
+
+    #[test]
+    fn saved_official_sessions_use_the_transport() {
+        let saved = Instance {
+            input: "web.fluxer.app".into(),
+            api: "https://web.fluxer.app/api".into(),
+            gateway: "wss://gateway.fluxer.com".into(),
+            media: None,
+        };
+        assert_eq!(saved.route("/auth/login"), "https://fluxer.com/api/v1/auth/login");
     }
 
     #[test]
@@ -396,6 +414,28 @@ mod live {
     use super::*;
 
     /// `cargo test -p fluxer_native_client -- --ignored` (needs the network).
+    #[tokio::test]
+    #[ignore]
+    async fn official_login_route_accepts_native_requests() {
+        // An empty body: the server answers with a captcha challenge (not
+        // INVALID_API_ORIGIN); after solving it, with a validation error.
+        // No credentials are ever sent.
+        let http = http_client();
+        let instance = discover(&http, DEFAULT_INSTANCE).await.expect("discovery");
+        let first = read_json(http.post(instance.route("/auth/login")).json(&json!({})).send().await.unwrap()).await;
+        let error = first.expect_err("an empty login must fail");
+        let challenge = captcha_challenge(&error).unwrap_or_else(|| panic!("expected a captcha challenge, got {error}"));
+        let token = tokio::task::spawn_blocking(move || crate::altcha::solve(&challenge)).await.unwrap().unwrap();
+        let second = read_json(
+            http.post(instance.route("/auth/login")).header("X-Captcha-Token", token).json(&json!({})).send().await.unwrap(),
+        )
+        .await
+        .expect_err("an empty login must fail");
+        let code = second.downcast_ref::<ApiError>().and_then(|e| e.code.clone());
+        println!("after captcha: {code:?} {second}");
+        assert!(!matches!(code.as_deref(), Some("CAPTCHA_REQUIRED" | "INVALID_CAPTCHA" | "INVALID_API_ORIGIN")));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn discovers_the_official_instance() {
