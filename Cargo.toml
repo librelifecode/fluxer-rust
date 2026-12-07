@@ -41,6 +41,7 @@ members = [
 	"fluxer_desktop/native/win-process-loopback",
 	"fluxer_desktop/native/win-shell",
 	"fluxer_desktop/native/windows-input-hook",
+	"fluxer_desktop/shell",
 ]
 default-members = [
 	"fluxer_admin",

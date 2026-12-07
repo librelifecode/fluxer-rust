@@ -1,0 +1,42 @@
+[package]
+name = "fluxer_desktop_shell"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Native Rust (WebKitGTK) desktop shell for Fluxer on Linux"
+
+[[bin]]
+name = "fluxer"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+arboard = "3.7.0"
+base64 = "0.23.1"
+dirs = "7.0.0"
+env_logger = "0.11.12"
+futures-util = "0.3.34"
+gtk = "0.19.0"
+hex = "0.4.3"
+http = "1.6.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+log = "0.4.35"
+mime_guess = "2.0.5"
+muda = "0.22.2"
+open = "5.4.5"
+percent-encoding = "2.3.2"
+rand = "0.10.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "gzip", "brotli", "deflate", "zstd", "http2", "charset", "system-proxy", "json"] }
+rfd = "0.18.0"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.156", features = ["raw_value"] }
+sha2 = "0.11.3"
+tao = "0.38.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+tray-icon = "0.28.0"
+url = "2.5.9"
+webkit2gtk = { version = "3.1.0", features = ["v2_40"] }
+wry = { version = "0.58.2", features = ["linux-body", "devtools"] }
+zbus = "6.6.0"
