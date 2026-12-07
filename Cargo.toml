@@ -42,6 +42,7 @@ members = [
 	"fluxer_desktop/native/win-shell",
 	"fluxer_desktop/native/windows-input-hook",
 	"fluxer_desktop/shell",
+	"fluxer_desktop/client",
 ]
 default-members = [
 	"fluxer_admin",

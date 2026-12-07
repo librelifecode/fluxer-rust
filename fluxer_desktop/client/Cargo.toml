@@ -1,0 +1,33 @@
+[package]
+name = "fluxer_native_client"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Native Rust Fluxer client (no web view)"
+publish = false
+
+[[bin]]
+name = "fluxer-native"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+dirs = "7.0.0"
+env_logger = "0.11.12"
+fluxer_markdown_parser = { version = "0.1.0", path = "../../packages/markdown_parser/rust" }
+futures-util = "0.3.34"
+hex = "0.4.3"
+iced = { version = "0.14", features = ["tokio", "image", "advanced"] }
+log = "0.4.35"
+open = "5"
+pbkdf2 = "0.13"
+rand = "0.10.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "gzip", "brotli", "zstd", "http2", "charset", "system-proxy", "query"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+url = "2.5.9"
